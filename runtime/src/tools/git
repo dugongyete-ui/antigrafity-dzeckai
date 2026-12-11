@@ -1,0 +1,33 @@
+#!/system/bin/sh
+if [ -z "$NATIVE_DIR" ] || [ ! -d "$NATIVE_DIR" ]; then
+  for d in /data/app/*/com.antigravity.mobile*/lib/arm64 /data/app/~~*/com.antigravity.mobile*/lib/arm64 /data/data/com.antigravity.mobile.dev/lib /data/data/com.antigravity.mobile/lib; do
+    if [ -d "$d" ]; then NATIVE_DIR="$d"; break; fi
+  done
+fi
+if [ -z "$RUNTIME_DIR" ] || [ ! -d "$RUNTIME_DIR" ]; then
+  if [ -n "$HOME" ] && [ -d "$HOME/runtime" ]; then
+    RUNTIME_DIR="$HOME/runtime"
+  elif [ -d "/data/user/0/com.antigravity.mobile.dev/files/runtime" ]; then
+    RUNTIME_DIR="/data/user/0/com.antigravity.mobile.dev/files/runtime"
+  elif [ -d "/data/data/com.antigravity.mobile.dev/files/runtime" ]; then
+    RUNTIME_DIR="/data/data/com.antigravity.mobile.dev/files/runtime"
+  elif [ -d "/data/user/0/com.antigravity.mobile/files/runtime" ]; then
+    RUNTIME_DIR="/data/user/0/com.antigravity.mobile/files/runtime"
+  else
+    RUNTIME_DIR="/data/data/com.antigravity.mobile/files/runtime"
+  fi
+fi
+export SSL_CERT_FILE="$RUNTIME_DIR/certs/ca-certificates.crt"
+export CURL_CA_BUNDLE="$RUNTIME_DIR/certs/ca-certificates.crt"
+export GIT_SSL_CAINFO="$RUNTIME_DIR/certs/ca-certificates.crt"
+export GIT_CONFIG_NOSYSTEM=1
+if [ -d "$RUNTIME_DIR/usr/libexec/git-core" ]; then
+    export GIT_EXEC_PATH="$RUNTIME_DIR/usr/libexec/git-core"
+fi
+export LD_LIBRARY_PATH="$RUNTIME_DIR/usr/lib:$NATIVE_DIR:/system/lib64:$LD_LIBRARY_PATH"
+
+if [ -f "$RUNTIME_DIR/usr/bin/git" ]; then
+    exec "$RUNTIME_DIR/usr/bin/git" "$@"
+fi
+
+exec "$NATIVE_DIR/ld-linux-aarch64.so.1" --library-path "$RUNTIME_DIR/usr/lib:$NATIVE_DIR:/system/lib64" "$NATIVE_DIR/libgit.so" "$@"

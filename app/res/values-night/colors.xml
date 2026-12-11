@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dzeck logo: white rounded plate in BOTH modes (the original logo.svg
+         is "white rounded background for dark-mode tab visibility"). -->
+    <color name="ic_launcher_background">#FFFFFF</color>
+    <color name="ic_launcher_background_dark">#FFFFFF</color>
+    <color name="ic_launcher_background_light">#FFFFFF</color>
+    <color name="splash_background">#101010</color>
+    <color name="splash_dot_color">#80FFFFFF</color>
+</resources>

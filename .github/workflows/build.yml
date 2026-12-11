@@ -1,0 +1,96 @@
+name: Build Dzeck ai APK
+
+# Builds the Dzeck ai APK on every push to main (and manual runs).
+# The built APK is uploaded as a workflow artifact; tag pushes
+# (v*) additionally create a GitHub Release with the APK.
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # JDK 8  -> javac (legacy android.jar bootclasspath compile)
+      # JDK 21 -> D8 / R8 / apksigner (require Java 11+)
+      - name: Set up JDK 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android build-tools 34.0.0
+        run: |
+          curl -fsSL -o /tmp/build-tools.zip \
+            https://dl.google.com/android/repository/build-tools_r34-linux.zip
+          mkdir -p "$HOME/android-build-tools"
+          unzip -q /tmp/build-tools.zip -d "$HOME/android-build-tools"
+          BT="$(ls -d "$HOME"/android-build-tools/*/ | head -1)"
+          echo "BT=$BT" >> "$GITHUB_ENV"
+
+      # Recreate the sandbox bin-mix trick: javac resolves to JDK 8,
+      # java resolves to JDK 21 (D8/R8/apksigner need Java 11+).
+      - name: Set up mixed JDK wrappers
+        run: |
+          mkdir -p "$HOME/bin-mix"
+          printf '#!/bin/bash\nexec "$JAVA_HOME_8_X64/bin/javac" "$@"\n'  > "$HOME/bin-mix/javac"
+          printf '#!/bin/bash\nexec "$JAVA_HOME_21_X64/bin/java" "$@"\n' > "$HOME/bin-mix/java"
+          chmod +x "$HOME/bin-mix/javac" "$HOME/bin-mix/java"
+          echo "$HOME/bin-mix" >> "$GITHUB_PATH"
+          echo "$BT" >> "$GITHUB_PATH"
+          echo "java  -> $(java -version 2>&1 | head -1)"
+          echo "javac -> $("$JAVA_HOME_8_X64/bin/javac" -version 2>&1)"
+
+      - name: Reassemble & verify core binary
+        run: |
+          cat core/language_server.part-*.chunk > /tmp/language_server.verify
+          echo "$(cat core/language_server.sha256)  /tmp/language_server.verify" | sha256sum -c -
+
+      - name: Build APK (prod flavor)
+        run: |
+          OUTPUT_APK="Dzeck-ai-v2.15.1.apk" bash build.sh --prod
+
+      - name: Collect APK + checksum
+        run: |
+          cp -f output/Dzeck-ai-v2.15.1.apk "Dzeck-ai-v2.15.1-com.dzeckai.ai.apk"
+          sha256sum "Dzeck-ai-v2.15.1-com.dzeckai.ai.apk" | tee APK.sha256
+          ls -la "Dzeck-ai-v2.15.1-com.dzeckai.ai.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dzeck-ai-APK
+          path: |
+            Dzeck-ai-v2.15.1-com.dzeckai.ai.apk
+            APK.sha256
+          if-no-files-found: error
+
+      - name: Release APK (tag pushes only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            Dzeck-ai-v2.15.1-com.dzeckai.ai.apk
+            APK.sha256
+          body: |
+            Dzeck ai (Antigravity-based) APK — automatic build.
+
+            Install: download the APK, allow "install unknown apps", install.
+            Signature: same debug keystore on every build — builds can update-install over each other.

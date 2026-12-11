@@ -1,0 +1,17 @@
+# Build artifacts
+staging/
+output/
+*.idsig
+
+# Core binary — stored as core/language_server.part-XX.chunk chunks
+# (GitHub 100 MB limit); build.sh reassembles it automatically.
+core/language_server
+
+# Node / frontend build
+node_modules/
+frontend/dist/
+frontend/node_modules/
+
+# OS noise
+.DS_Store
+Thumbs.db

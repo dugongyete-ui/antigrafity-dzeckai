@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <script>self["MonacoEnvironment"] = (function (paths) {
+          return {
+            globalAPI: false,
+            getWorkerUrl : function (moduleId, label) {
+              var result =  paths[label];
+              if (/^((http:)|(https:)|(file:)|(\/\/))/.test(result)) {
+                var currentUrl = String(window.location);
+                var currentOrigin = currentUrl.substr(0, currentUrl.length - window.location.hash.length - window.location.search.length - window.location.pathname.length);
+                if (result.substring(0, currentOrigin.length) !== currentOrigin) {
+                  var js = '/*' + label + '*/importScripts("' + result + '");';
+                  var blob = new Blob([js], { type: 'application/javascript' });
+                  return URL.createObjectURL(blob);
+                }
+              }
+              return result;
+            }
+          };
+        })({
+  "editorWorkerService": "./monacoeditorwork/editor.worker.bundle.js",
+  "css": "./monacoeditorwork/css.worker.bundle.js",
+  "html": "./monacoeditorwork/html.worker.bundle.js",
+  "json": "./monacoeditorwork/json.worker.bundle.js",
+  "typescript": "./monacoeditorwork/ts.worker.bundle.js",
+  "javascript": "./monacoeditorwork/ts.worker.bundle.js",
+  "less": "./monacoeditorwork/css.worker.bundle.js",
+  "scss": "./monacoeditorwork/css.worker.bundle.js",
+  "handlebars": "./monacoeditorwork/html.worker.bundle.js",
+  "razor": "./monacoeditorwork/html.worker.bundle.js"
+});</script>
+
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/svg+xml" href="./logo.svg">
+  <link rel="icon" href="./favicon.ico" type="image/x-icon" sizes="32x32">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dzeck</title>
+      <script>
+/* Jetski Web/Core Decoupling, Fast Network & Cache Shim */
+(function(){
+  // 0. BigInt JSON serialization polyfill
+  try {
+    if (typeof BigInt !== "undefined" && !BigInt.prototype.toJSON) {
+      BigInt.prototype.toJSON = function() { return this.toString(); };
+    }
+  } catch(_) {}
+
+  // 1. Service Worker registration
+  if("serviceWorker" in navigator){
+    window.addEventListener("load",()=>{
+      navigator.serviceWorker.register("/sw.js",{scope:"/"}).catch(()=>{});
+    });
+  }
+
+  // 2. Cache Eviction hook
+  window.evictJetskiCache=async function(m="all"){
+    if("caches" in window){
+      const k=await caches.keys();
+      for(const x of k) if("all"===m||x.includes(m)) await caches.delete(x);
+    }
+    if(navigator.serviceWorker?.controller){
+      navigator.serviceWorker.controller.postMessage({action:"PURGE_CACHE"});
+    }
+    console.log("[Jetski] Cache completely unloaded.");
+  };
+
+  // 3. Fast non-blocking network queue with adaptive probing
+  const origFetch=window.fetch;
+  let coreReady=!1;
+  const queue=[];
+  let probeDelay=25;
+
+  function probe(){
+    origFetch(window.location.origin+"/?csrf_token=probe",{method:"HEAD",cache:"no-store"})
+      .then(()=>{
+        coreReady=!0;
+        console.log("[Jetski] Core server ready! Flushing " + queue.length + " queued requests.");
+        while(queue.length>0){
+          const it=queue.shift();
+          origFetch(it.in,it.opts).then(it.res).catch(it.rej);
+        }
+      })
+      .catch(()=>{
+        probeDelay=Math.min(250,Math.round(probeDelay*1.5));
+        setTimeout(probe,probeDelay);
+      });
+  }
+  probe();
+
+  window.fetch=function(inp,opts){
+    let u="";
+    if(typeof inp==="string") u=inp;
+    else if(inp&&inp.url) u=inp.url;
+
+    const isExt=u.startsWith("http://")||u.startsWith("https://");
+    const isLocal=!isExt||u.startsWith(window.location.origin);
+
+    // External requests (OAuth, Google Auth, CDN, APIs): dispatch immediately without blocking
+    if(!isLocal) return origFetch(inp,opts);
+
+    // Local requests: dispatch if core is ready or probe
+    if(coreReady||u.includes("csrf_token=probe")||u.endsWith("/sw.js")){
+      return origFetch(inp,opts).catch(err=>new Promise((res,rej)=>{
+        queue.push({in:inp,opts:opts,res:res,rej:rej});
+        probe();
+      }));
+    }
+
+    // Core booting: queue non-blocking
+    return new Promise((res,rej)=>{
+      console.log("[JetskiQueue] Queued: " + u);
+      queue.push({in:inp,opts:opts,res:res,rej:rej});
+      setTimeout(()=>{
+        const idx=queue.findIndex(q=>q.res===res);
+        if(idx!==-1){
+          queue.splice(idx,1);
+          origFetch(inp,opts).then(res).catch(rej);
+        }
+      },15000);
+    });
+  };
+})();
+</script>
+  <script type="module" crossorigin src="./assets/index-27e667de.js"></script>
+  <link rel="stylesheet" href="./assets/index-86cc52fb.css">
+</head>
+
+<body>
+  <div id="root"></div>
+  
+</body>
+
+</html>
