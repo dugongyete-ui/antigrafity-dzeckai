@@ -84,7 +84,8 @@ function sessionRecToItem(rec: SessionRecord): ListSessionItem {
   };
 }
 
-/** Minimal LS metadata block, mirrors what the stock mobile client sends. */
+/** Minimal LS metadata block — mirrors the stock client's Metadata message
+ * (exa.codeium_common_pb.Metadata). Only used by RPCs that need one. */
 function lsMetadata(): Record<string, any> {
   return {
     ideName: 'antigravity-mobile',
@@ -97,6 +98,39 @@ function lsMetadata(): Record<string, any> {
     productName: 'antigravity',
     environmentType: 'STANDALONE',
   };
+}
+
+// ── cascade registration (mirrors the stock client's StartCascade flow) ─────
+
+const CASCADE_STARTED_KEY_PREFIX = 'dzeck_cascade_started_';
+
+function isCascadeStarted(sessionId: string): boolean {
+  try { return !!localStorage.getItem(CASCADE_STARTED_KEY_PREFIX + sessionId); } catch { return false; }
+}
+
+function markCascadeStarted(sessionId: string): void {
+  try { localStorage.setItem(CASCADE_STARTED_KEY_PREFIX + sessionId, '1'); } catch { /* non-fatal */ }
+}
+
+/**
+ * Register a conversation with the language server before its first message.
+ *
+ * The stock mobile client generates cascadeIds locally and calls StartCascade
+ * (source = CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT) before the first
+ * SendUserCascadeMessage; the server rejects messages for cascades it has
+ * never registered ("conversation %q not found"). The response may echo a
+ * server-side cascadeId, but the stock flow keeps using the client-generated
+ * id for the subsequent message send, so we do the same.
+ */
+async function ensureCascadeStarted(sessionId: string): Promise<void> {
+  if (isCascadeStarted(sessionId)) return;
+  await lsUnary('StartCascade', {
+    cascadeId: sessionId,
+    source: 'CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT',
+    workspaceUris: [],
+    overrideWorkspaceUris: [],
+  });
+  markCascadeStarted(sessionId);
 }
 
 // ── step pump state ────────────────────────────────────────────────────────
@@ -418,11 +452,21 @@ export async function chatWithSession(
       // the flag is only set after the send succeeds so a failed send can
       // be retried with the wrapper still attached.
       const outgoing = wrapFirstUserMessage(sessionId, message);
+      // Register the conversation with the core before the first message
+      // (stock flow: StartCascade -> SendUserCascadeMessage). A failure here
+      // is non-fatal: the conversation may already exist server-side.
+      try {
+        await ensureCascadeStarted(sessionId);
+      } catch (e) {
+        console.warn('[ag] StartCascade failed (continuing — conversation may already exist)', e);
+      }
+      // Request shape mirrors the stock mobile client exactly:
+      // {cascadeId, items} — no metadata, no clientType (the only valid
+      // ChatClientRequestStreamClientType values are UNSPECIFIED/IDE/BROWSER;
+      // 'CLIENT_TYPE_STANDALONE' is an invalid enum and gets rejected).
       await lsUnary('SendUserCascadeMessage', {
         cascadeId: sessionId,
         items: [{ text: outgoing }],
-        metadata: lsMetadata(),
-        clientType: 'CLIENT_TYPE_STANDALONE',
       });
       markInstructionsSent(sessionId);
     } catch (e: any) {
@@ -442,7 +486,16 @@ export async function chatWithSession(
     sessionId,
   };
 
-  const handle: StreamHandle = lsStream(
+  // Agent state stream with the same resilience as the stock client: a
+  // dropped connection (network blip, server hiccup) is retried a few
+  // times instead of surfacing "connection lost". PumpState's dedupe sets
+  // plus disableRehydration keep reconnects side-effect-free.
+  const MAX_STREAM_RETRIES = 3;
+  let streamRetries = 0;
+  let cancelled = false;
+  let activeHandle: StreamHandle | null = null;
+
+  const startStream = (): StreamHandle => lsStream(
     'StreamAgentStateUpdates',
     {
       conversationId: sessionId,
@@ -456,7 +509,15 @@ export async function chatWithSession(
     },
     (err) => {
       if (err) {
-        console.warn('[ag] stream error', err);
+        if (!cancelled && streamRetries < MAX_STREAM_RETRIES) {
+          streamRetries++;
+          console.warn(`[ag] stream error (retry ${streamRetries}/${MAX_STREAM_RETRIES})`, err);
+          setTimeout(() => {
+            if (!cancelled) activeHandle = startStream();
+          }, 1000);
+          return;
+        }
+        console.warn('[ag] stream error (final)', err);
         upsertSession({ id: sessionId, status: 'ERROR' });
         callbacks?.onError?.(err);
       } else {
@@ -466,7 +527,12 @@ export async function chatWithSession(
     },
   );
 
-  return () => handle.cancel();
+  activeHandle = startStream();
+
+  return () => {
+    cancelled = true;
+    activeHandle?.cancel();
+  };
 }
 
 // ── rehydration from trajectory (restore after app restart) ────────────────
